@@ -51,3 +51,11 @@ db/migrations/*.sql
 build/
 # Test coverage
 .nyc_output/
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+.kimix-website.json
+.kimix-artifact.json
+.kimix-arti/
+.kimix-private-*

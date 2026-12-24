@@ -1,9 +1,7 @@
-import { getDb } from "../api/queries/connection";
-// TODO: import tables from "./schema"
+// TODO: import tables and getDb when the project needs seed data.
 
 async function seed() {
-  const db = getDb();
-  console.log("Seeding database...");
+  console.log("No seed data is required; rooms are created by players.");
 
   // TODO: insert seed data, e.g.
   // await db.insert(schema.posts).values([
