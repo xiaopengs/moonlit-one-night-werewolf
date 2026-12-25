@@ -61,14 +61,34 @@ export function useVoiceJudge(view: RoomView | null) {
       audio.setNarrationActive(true);
       if (statusRef.current !== "waiting") updateStatus("playing");
     };
+    let interruptionRecovery: Promise<void> | null = null;
     const onPause = () => {
       if (statusRef.current !== "waiting") audio.setNarrationActive(false);
+      const unexpectedlyPaused = !switchingRef.current &&
+        enabledRef.current &&
+        !media.ended &&
+        statusRef.current === "playing";
+      if (unexpectedlyPaused) {
+        // 页面手势或系统音频会话可能打断播放；自动续播，不重置当前语音位置。
+        if (!interruptionRecovery) {
+          interruptionRecovery = media.play().catch(() => {
+            if (enabledRef.current && statusRef.current === "playing") {
+              setError("播放被浏览器中断，请点击继续语音主持。");
+              updateStatus("paused");
+            }
+          }).finally(() => {
+            interruptionRecovery = null;
+          });
+        }
+        return;
+      }
       if (
         !switchingRef.current &&
         enabledRef.current &&
         !media.ended &&
         statusRef.current !== "waiting" &&
-        statusRef.current !== "error"
+        statusRef.current !== "error" &&
+        statusRef.current !== "paused"
       ) {
         updateStatus("paused");
       }
@@ -244,8 +264,8 @@ export function useVoiceJudge(view: RoomView | null) {
     if (statusRef.current === "playing") {
       enabledRef.current = true;
       requestRef.current += 1;
-      media.pause();
       updateStatus("paused");
+      media.pause();
       audio.setNarrationActive(false);
       return;
     }

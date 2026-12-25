@@ -27,7 +27,8 @@ class MoonlitAudio {
   private context?: AudioContext;
   private master?: GainNode;
   private musicElement?: HTMLAudioElement;
-  private started = false;
+  private playbackRequested = false;
+  private musicPlayPromise: Promise<void> | null = null;
   private narrationActive = false;
   private phase: Phase = "lobby";
   private muted = localStorage.getItem("moonlit-muted") === "true";
@@ -43,9 +44,22 @@ class MoonlitAudio {
   }
 
   get isPlaying() {
-    return this.started && !this.muted && this.volume > 0 && Boolean(
+    return this.playbackRequested && !this.muted && this.volume > 0 && Boolean(
       this.musicElement && !this.musicElement.paused && !this.musicElement.ended,
     );
+  }
+
+  private shouldPlayMusic() {
+    return this.playbackRequested && !this.muted && this.volume > 0;
+  }
+
+  private recoverMusicPlayback() {
+    // 浏览器的手势、音频会话切换可能暂停媒体；这与用户主动静音分开处理。
+    queueMicrotask(() => {
+      const music = this.musicElement;
+      if (!music?.paused || !this.shouldPlayMusic()) return;
+      void this.syncMusicPlayback().catch(() => this.emit());
+    });
   }
 
   subscribe(listener: AudioListener) {
@@ -60,17 +74,16 @@ class MoonlitAudio {
   }
 
   async start() {
+    this.playbackRequested = true;
     try {
       if (!this.context) this.build();
       if (!this.musicElement) this.buildMusic();
       if (this.context && this.context.state !== "running") await this.context.resume();
-      this.started = !this.context || this.context.state === "running";
       this.applyMaster();
       await this.syncMusicPlayback();
       this.emit();
       return this.isPlaying;
     } catch {
-      this.started = false;
       this.emit();
       return false;
     }
@@ -88,9 +101,8 @@ class MoonlitAudio {
     this.applyMaster();
 
     context.onstatechange = () => {
-      this.started = context.state === "running";
-      if (this.started) void this.syncMusicPlayback();
-      else this.musicElement?.pause();
+      // 钢琴使用独立的 HTMLAudioElement，操作音效挂起不应连带暂停音乐。
+      if (context.state === "running") this.recoverMusicPlayback();
       this.emit();
     };
   }
@@ -100,15 +112,16 @@ class MoonlitAudio {
     music.loop = true;
     music.preload = "auto";
     music.setAttribute("playsinline", "");
-    music.addEventListener("play", () => {
-      this.started = true;
+    music.addEventListener("play", () => this.emit());
+    music.addEventListener("pause", () => {
       this.emit();
+      if (this.shouldPlayMusic()) this.recoverMusicPlayback();
     });
-    music.addEventListener("pause", () => this.emit());
-    music.addEventListener("error", () => {
-      this.started = false;
-      this.emit();
+    music.addEventListener("error", () => this.emit());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") this.recoverMusicPlayback();
     });
+    window.addEventListener("pageshow", () => this.recoverMusicPlayback());
     this.musicElement = music;
     this.applyMusicVolume();
   }
@@ -132,11 +145,20 @@ class MoonlitAudio {
     const music = this.musicElement;
     if (!music) return;
     this.applyMusicVolume();
-    if (!this.started || this.muted || this.volume === 0) {
+    if (!this.shouldPlayMusic()) {
       music.pause();
       return;
     }
-    if (music.paused) await music.play();
+    if (!music.paused) return;
+    if (!this.musicPlayPromise) {
+      const request = music.play();
+      this.musicPlayPromise = request;
+      const clearRequest = () => {
+        if (this.musicPlayPromise === request) this.musicPlayPromise = null;
+      };
+      void request.then(clearRequest, clearRequest);
+    }
+    await this.musicPlayPromise;
   }
 
   setMuted(muted: boolean) {
